@@ -1,0 +1,10 @@
+@include <mini.goh>
+@class MyAppClass, MiniChildClass;
+@endc
+
+@start AppResource;
+@object MyAppClass MyApp = {
+    MBI_count = 3;
+    HINT_MINI_FLAT;
+}
+@end AppResource

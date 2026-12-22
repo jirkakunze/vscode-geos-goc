@@ -1,0 +1,55 @@
+/* Eigene, kleine Test-Header im Stil der SDK-Dateien. */
+@optimize
+@deflib mini
+
+@class MiniBaseClass, MetaClass;
+
+@message void MSG_MINI_PING(word value = cx, optr target = dx:bp);
+@message Boolean MSG_MINI_IS_READY() = carry;   /* kommentar */
+@message void MSG_MINI_STACKED(@stack word a,
+                               word b);
+    @vardata void HINT_MINI_FLAT;
+    @vardata word ATTR_MINI_LIMIT;
+    @vardata char[] ATTR_MINI_NAME;
+    @instance word MBI_count = 0;
+    @instance @link MBI_link;
+@endc
+
+@class MiniChildClass, MiniBaseClass;
+@message word MSG_MINI_CHILD_ONLY(word x = cx) = ax;
+@alias (MSG_MINI_PING) void MSG_MINI_PING_TWICE(word value = cx);
+    @vardataAlias (ATTR_MINI_LIMIT) dword ATTR_MINI_BIG_LIMIT;
+    @instance MiniChoice MCI_choice = MC_ONE;
+@endc
+
+@classdecl MiniOnlyDeclared;
+
+typedef enum /* word */ {
+    MC_ONE,
+    MC_TWO = 5,
+    MC_THREE
+#define MC_LAST MC_THREE
+} MiniChoice;
+
+typedef struct {
+    word MS_a;
+    sbyte MS_b[4];
+} MiniStruct;
+
+typedef WordFlags MiniFlags;
+#define MF_A 0x8000
+#define MINI_MAX 10
+#define MINI_ADD(a,b) ((a)+(b))
+
+extern word
+    _pascal MiniDo(MiniStruct *s, word n); /* XXX */
+
+@importMessage MiniMessages, void MSG_MINI_IMPORTED(word v = cx);
+@class MiniRootClass, meta;
+@message void MSG_ROOT_A();
+@alias(MSG_ROOT_A)
+  void MSG_ROOT_B(word v = cx);
+@message Boolean MSG_ROOT_C(word a = cx, \
+                            word b = dx) = carry;
+@endc
+@endlib

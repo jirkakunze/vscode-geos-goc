@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
+import { registerCompletion } from './completion';
 
 // ---------------------------------------------------------------------------
 // Keyword-Daten (aus data/goc-keywords.json und data/gp-keywords.json)
@@ -28,7 +29,7 @@ function loadKeywordFile(context: vscode.ExtensionContext, fileName: string): Ma
     const entries: KeywordInfo[] = JSON.parse(raw);
     return new Map(entries.map(e => [e.keyword, e]));
   } catch (err) {
-    console.error(`GEOS GOC: Konnte ${fileName} nicht laden.`, err);
+    console.error(`GEOS GOC: Could not load ${fileName}.`, err);
     return new Map();
   }
 }
@@ -40,7 +41,7 @@ function buildHover(info: KeywordInfo): vscode.Hover {
   }
   md.appendMarkdown(info.description);
   if (info.seeAlso) {
-    md.appendMarkdown(`\n\n**Siehe auch:** ${info.seeAlso}`);
+    md.appendMarkdown(`\n\n**See also:** ${info.seeAlso}`);
   }
   return new vscode.Hover(md);
 }
@@ -164,7 +165,7 @@ class GocDocumentSymbolProvider implements vscode.DocumentSymbolProvider {
       const nameOffset = startOffset + m[0].lastIndexOf(name);
       const nameRange = new vscode.Range(document.positionAt(nameOffset), document.positionAt(nameOffset + name.length));
 
-      out.push(new vscode.DocumentSymbol(name, 'Klasse', vscode.SymbolKind.Class, range, nameRange));
+      out.push(new vscode.DocumentSymbol(name, 'Class', vscode.SymbolKind.Class, range, nameRange));
     }
   }
 
@@ -177,7 +178,7 @@ class GocDocumentSymbolProvider implements vscode.DocumentSymbolProvider {
       const nl = text.indexOf('\n', lineStart);
       const lineEnd = nl === -1 ? text.length : nl;
       const range = new vscode.Range(document.positionAt(lineStart), document.positionAt(lineEnd));
-      out.push(new vscode.DocumentSymbol(name, 'Klassendeklaration', vscode.SymbolKind.Interface, range, range));
+      out.push(new vscode.DocumentSymbol(name, 'Class declaration', vscode.SymbolKind.Interface, range, range));
     }
   }
 
@@ -229,7 +230,7 @@ class GocDocumentSymbolProvider implements vscode.DocumentSymbolProvider {
       const endOffset = endMatch ? endMatch.index + endMatch[0].length : text.length;
 
       const range = new vscode.Range(document.positionAt(startOffset), document.positionAt(endOffset));
-      out.push(new vscode.DocumentSymbol(name, 'Resource-Block', vscode.SymbolKind.Namespace, range, range));
+      out.push(new vscode.DocumentSymbol(name, 'Resource block', vscode.SymbolKind.Namespace, range, range));
     }
   }
 }
@@ -244,7 +245,7 @@ class GocDocumentSymbolProvider implements vscode.DocumentSymbolProvider {
 // gesetzte INCLUDE-Umgebungsvariable als Suchpfade berücksichtigt.
 // ---------------------------------------------------------------------------
 
-interface IncludeDirective {
+export interface IncludeDirective {
   startOffset: number;
   endOffset: number;
   rawPath: string;
@@ -253,7 +254,7 @@ interface IncludeDirective {
 }
 
 /** Findet alle #include- und @include-Direktiven im Text (reine Offset-Logik, kein vscode-Bezug). */
-function findIncludeDirectives(text: string): IncludeDirective[] {
+export function findIncludeDirectives(text: string): IncludeDirective[] {
   const results: IncludeDirective[] = [];
   const re = /^[ \t]*(#[ \t]*include|@include)[ \t]*(<([^>]+)>|"([^"]+)")/gm;
   let m: RegExpExecArray | null;
@@ -270,6 +271,43 @@ function findIncludeDirectives(text: string): IncludeDirective[] {
     results.push({ startOffset, endOffset, rawPath, quoted, isHash });
   }
   return results;
+}
+
+function samePath(a: string, b: string): boolean {
+  const na = path.resolve(a);
+  const nb = path.resolve(b);
+  return process.platform === 'win32' ? na.toLowerCase() === nb.toLowerCase() : na === nb;
+}
+
+/**
+ * Reine Logik: Verzeichnis der Datei und alle Elternverzeichnisse bis einschließlich
+ * des ersten passenden Wurzelverzeichnisses aus `roots` (Reihenfolge = Priorität;
+ * eine Wurzel gilt nur, wenn die Datei darunter liegt). Ohne passende Wurzel: leer.
+ */
+export function computeAncestorDirs(filePath: string, roots: string[]): string[] {
+  const fileDir = path.dirname(path.resolve(filePath));
+  const isUnder = (root: string) => {
+    const rel = path.relative(path.resolve(root), fileDir);
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  };
+  const root = roots.find(isUnder);
+  if (!root) {
+    return [];
+  }
+  const dirs: string[] = [];
+  let dir = fileDir;
+  for (;;) {
+    dirs.push(dir);
+    if (samePath(dir, root)) {
+      break;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) {
+      break;
+    }
+    dir = parent;
+  }
+  return dirs;
 }
 
 function splitPathList(value: string | undefined): string[] {
@@ -315,7 +353,7 @@ function computeIncludeSearchDirs(
  * Verzeichnis der aktuellen Datei gesucht (wie beim C-Präprozessor), bei
  * spitzen Klammern zuerst in den Standard-Suchverzeichnissen.
  */
-function resolveIncludePath(currentFileDir: string, rawPath: string, quoted: boolean, searchDirs: string[]): string | undefined {
+export function resolveIncludePath(currentFileDir: string, rawPath: string, quoted: boolean, searchDirs: string[]): string | undefined {
   const candidates: string[] = [];
   if (quoted) {
     candidates.push(path.join(currentFileDir, rawPath));
@@ -338,7 +376,7 @@ function resolveIncludePath(currentFileDir: string, rawPath: string, quoted: boo
   return undefined;
 }
 
-function getSdkRoot(): string | undefined {
+export function getSdkRoot(): string | undefined {
   const envVarName = vscode.workspace.getConfiguration('geos-goc').get<string>('sdkEnvVar', 'ROOT_DIR').trim();
   if (!envVarName) {
     return undefined;
@@ -348,43 +386,76 @@ function getSdkRoot(): string | undefined {
 }
 
 /** Ersetzt "${workspaceFolder}" in konfigurierten Pfaden, analog zu tasks.json/launch.json. */
-function substituteWorkspaceFolder(p: string, document: vscode.TextDocument): string {
+function substituteWorkspaceFolder(p: string, uri: vscode.Uri): string {
   if (!p.includes('${workspaceFolder}')) {
     return p;
   }
-  const folder = vscode.workspace.getWorkspaceFolder(document.uri) ?? vscode.workspace.workspaceFolders?.[0];
+  const folder = vscode.workspace.getWorkspaceFolder(uri) ?? vscode.workspace.workspaceFolders?.[0];
   if (!folder) {
     return p;
   }
   return p.split('${workspaceFolder}').join(folder.uri.fsPath);
 }
 
-function getIncludeSearchDirs(document: vscode.TextDocument): string[] {
+export function getIncludeSearchDirs(uri: vscode.Uri): string[] {
   const config = vscode.workspace.getConfiguration('geos-goc');
   const explicitPaths = config
     .get<string[]>('includePaths', [])
-    .map(p => substituteWorkspaceFolder(p, document));
+    .map(p => substituteWorkspaceFolder(p, uri));
   const sdkSubdirs = config.get<string[]>('sdkIncludeSubdirs', ['CInclude']);
-  return computeIncludeSearchDirs(explicitPaths, getSdkRoot(), sdkSubdirs, process.env.INCLUDE);
+  // Projekt-lokale Verzeichnisse: Elternverzeichnisse der Datei bis LOCAL_ROOT/ROOT_DIR.
+  const projectDirs = getProjectDirs(uri);
+  return computeIncludeSearchDirs([...explicitPaths, ...projectDirs], getSdkRoot(), sdkSubdirs, process.env.INCLUDE);
 }
 
-class GocIncludeLinkProvider implements vscode.DocumentLinkProvider {
-  provideDocumentLinks(document: vscode.TextDocument): vscode.DocumentLink[] {
-    const text = document.getText();
-    const currentFileDir = path.dirname(document.uri.fsPath);
-    const searchDirs = getIncludeSearchDirs(document);
-    const links: vscode.DocumentLink[] = [];
+/** Liefert den Wert einer Umgebungsvariable (Name aus der Konfiguration) oder undefined. */
+function getEnvDir(settingKey: string, defaultName: string): string | undefined {
+  const name = vscode.workspace.getConfiguration('geos-goc').get<string>(settingKey, defaultName).trim();
+  const value = name ? process.env[name] : undefined;
+  return value && value.length > 0 ? value : undefined;
+}
 
-    for (const d of findIncludeDirectives(text)) {
-      const resolved = resolveIncludePath(currentFileDir, d.rawPath, d.quoted, searchDirs);
-      if (resolved) {
-        const range = new vscode.Range(document.positionAt(d.startOffset), document.positionAt(d.endOffset));
-        const link = new vscode.DocumentLink(range, vscode.Uri.file(resolved));
-        link.tooltip = resolved;
-        links.push(link);
-      }
+/**
+ * Elternverzeichnisse der Datei, aufwärts bis einschließlich LOCAL_ROOT bzw. ROOT_DIR.
+ * Liegt die Datei unter keinem von beiden (oder sind sie nicht gesetzt), wird bis zur
+ * Workspace-Wurzel aufwärts gesucht.
+ */
+export function getProjectDirs(uri: vscode.Uri): string[] {
+  const roots = [getEnvDir('localRootEnvVar', 'LOCAL_ROOT'), getSdkRoot()];
+  const wsFolder = vscode.workspace.getWorkspaceFolder(uri);
+  if (wsFolder) {
+    roots.push(wsFolder.uri.fsPath);
+  }
+  return computeAncestorDirs(uri.fsPath, roots.filter((r): r is string => !!r));
+}
+
+/**
+ * Include-Navigation über "Go to Definition" (Strg+Klick, F12) statt über Dokument-Links.
+ * Dokument-Links zeichnet VS Code immer unterstrichen; eine Definition wird – wie bei C –
+ * nur bei gedrückter Strg-Taste als Link hervorgehoben.
+ */
+export function findIncludeAt(document: vscode.TextDocument, position: vscode.Position): IncludeDirective | undefined {
+  const offset = document.offsetAt(position);
+  return findIncludeDirectives(document.getText()).find(d => offset >= d.startOffset && offset <= d.endOffset);
+}
+
+class GocIncludeDefinitionProvider implements vscode.DefinitionProvider {
+  provideDefinition(document: vscode.TextDocument, position: vscode.Position): vscode.LocationLink[] | undefined {
+    const d = findIncludeAt(document, position);
+    if (!d) {
+      return undefined;
     }
-    return links;
+    const resolved = resolveIncludePath(path.dirname(document.uri.fsPath), d.rawPath, d.quoted, getIncludeSearchDirs(document.uri));
+    if (!resolved) {
+      return undefined;
+    }
+    const origin = new vscode.Range(document.positionAt(d.startOffset), document.positionAt(d.endOffset));
+    const start = new vscode.Position(0, 0);
+    return [{
+      originSelectionRange: origin,
+      targetUri: vscode.Uri.file(resolved),
+      targetRange: new vscode.Range(start, start)
+    }];
   }
 }
 
@@ -392,7 +463,7 @@ class GocIncludeLinkProvider implements vscode.DocumentLinkProvider {
 function checkIncludeIssues(document: vscode.TextDocument): vscode.Diagnostic[] {
   const text = document.getText();
   const currentFileDir = path.dirname(document.uri.fsPath);
-  const searchDirs = getIncludeSearchDirs(document);
+  const searchDirs = getIncludeSearchDirs(document.uri);
   const diagnostics: vscode.Diagnostic[] = [];
 
   for (const d of findIncludeDirectives(text)) {
@@ -401,7 +472,7 @@ function checkIncludeIssues(document: vscode.TextDocument): vscode.Diagnostic[] 
     if (d.isHash && /\.goh$/i.test(d.rawPath)) {
       diagnostics.push(new vscode.Diagnostic(
         range,
-        '.goh-Dateien enthalten Goc-Syntax, die vom C-Präprozessor/Compiler nicht verarbeitet werden kann. Bitte mit @include statt #include einbinden.',
+        '.goh files contain Goc syntax that the C preprocessor/compiler cannot process. Include them with @include instead of #include.',
         vscode.DiagnosticSeverity.Error
       ));
       continue;
@@ -411,7 +482,7 @@ function checkIncludeIssues(document: vscode.TextDocument): vscode.Diagnostic[] 
     if (!resolved) {
       diagnostics.push(new vscode.Diagnostic(
         range,
-        `Datei "${d.rawPath}" wurde in keinem Include-Suchpfad gefunden. SDK-Pfad korrekt über die Einstellung "geos-goc.sdkEnvVar" konfiguriert?`,
+        `File "${d.rawPath}" was not found in any include search path. Configure additional directories with "geos-goc.includePaths" and the SDK location with "geos-goc.sdkEnvVar".`,
         vscode.DiagnosticSeverity.Warning
       ));
     }
@@ -454,7 +525,7 @@ function checkBlockBalance(document: vscode.TextDocument): vscode.Diagnostic[] {
         } else {
           diagnostics.push(new vscode.Diagnostic(
             document.lineAt(lineNum).range,
-            `Unerwartetes Ende für ${group.label} ohne passenden Anfang im aktuellen Block.`,
+            `Unexpected end of ${group.label}: there is no matching start in the current block.`,
             vscode.DiagnosticSeverity.Warning
           ));
         }
@@ -470,7 +541,7 @@ function checkBlockBalance(document: vscode.TextDocument): vscode.Diagnostic[] {
   for (const entry of stack) {
     diagnostics.push(new vscode.Diagnostic(
       document.lineAt(entry.line).range,
-      `${entry.label}: Block wurde bis Dateiende nicht geschlossen.`,
+      `${entry.label}: block is not closed before the end of the file.`,
       vscode.DiagnosticSeverity.Warning
     ));
   }
@@ -482,19 +553,24 @@ function registerDiagnostics(context: vscode.ExtensionContext) {
   const collection = vscode.languages.createDiagnosticCollection('geos-goc');
   context.subscriptions.push(collection);
 
-  const refresh = (doc: vscode.TextDocument) => {
+  const refresh = async (doc: vscode.TextDocument) => {
     if (doc.languageId !== 'goc') {
       return;
     }
-    const diagnostics = [...checkBlockBalance(doc), ...checkIncludeIssues(doc)];
-    collection.set(doc.uri, diagnostics);
+    const version = doc.version;
+    const blockDiags = checkBlockBalance(doc);
+    collection.set(doc.uri, blockDiags);
+    const includeDiags = checkIncludeIssues(doc);
+    if (doc.version === version) {
+      collection.set(doc.uri, [...blockDiags, ...includeDiags]);
+    }
   };
 
-  vscode.workspace.textDocuments.forEach(refresh);
+  vscode.workspace.textDocuments.forEach(d => void refresh(d));
 
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
   context.subscriptions.push(
-    vscode.workspace.onDidOpenTextDocument(refresh),
+    vscode.workspace.onDidOpenTextDocument(d => void refresh(d)),
     vscode.workspace.onDidChangeTextDocument(e => {
       if (e.document.languageId !== 'goc') {
         return;
@@ -502,14 +578,14 @@ function registerDiagnostics(context: vscode.ExtensionContext) {
       if (debounceTimer) {
         clearTimeout(debounceTimer);
       }
-      debounceTimer = setTimeout(() => refresh(e.document), 400);
+      debounceTimer = setTimeout(() => void refresh(e.document), 400);
     }),
     vscode.workspace.onDidCloseTextDocument(doc => collection.delete(doc.uri)),
     // Include-Suchpfade können sich ändern (Einstellung oder Umgebungsvariable
     // über einen Neustart hinweg) -> bei Konfigurationsänderung neu prüfen.
     vscode.workspace.onDidChangeConfiguration(e => {
       if (e.affectsConfiguration('geos-goc')) {
-        vscode.workspace.textDocuments.forEach(refresh);
+        vscode.workspace.textDocuments.forEach(d => void refresh(d));
       }
     })
   );
@@ -528,10 +604,12 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   context.subscriptions.push(
-    vscode.languages.registerDocumentLinkProvider('goc', new GocIncludeLinkProvider())
+    vscode.languages.registerDefinitionProvider('goc', new GocIncludeDefinitionProvider())
   );
 
   registerDiagnostics(context);
+
+  registerCompletion(context, () => gocKeywordMap);
 }
 
 export function deactivate() {}

@@ -1,8 +1,8 @@
 {
   "name": "vscode-geos-goc",
   "displayName": "PC/GEOS GOC Language Support",
-  "description": "Syntax highlighting for GOC (GEOS Object C) and related PC/GEOS source files. Built to be extended with snippets, build tasks, and more.",
-  "version": "0.2.0",
+  "description": "Syntax highlighting, folding, hover help, outline, include navigation and diagnostics for PC/GEOS GOC (.goc, .goh) and GEOS parameter (.gp) files.",
+  "version": "0.3.2",
   "publisher": "jirkakunze",
   "author": "Jirka Kunze",
   "license": "Apache-2.0",
@@ -35,19 +35,48 @@
         "geos-goc.sdkEnvVar": {
           "type": "string",
           "default": "ROOT_DIR",
-          "description": "Name der Umgebungsvariable, die bei der SDK-Installation gesetzt wird und auf das SDK-Wurzelverzeichnis zeigt (Standard: ROOT_DIR). Wird für die Include-Navigation (#include/@include) benötigt. Leer lassen, um nur \"includePaths\" bzw. die Watcom-INCLUDE-Umgebungsvariable zu verwenden."
+          "description": "Name of the environment variable that points to the SDK root directory (set by the SDK installation, default: ROOT_DIR). Used for include navigation and the symbol index. Leave empty to use only \"includePaths\" and the Watcom INCLUDE environment variable."
         },
         "geos-goc.sdkIncludeSubdirs": {
           "type": "array",
-          "items": { "type": "string" },
-          "default": ["CInclude"],
-          "description": "Unterverzeichnisse relativ zum SDK-Wurzelverzeichnis (geos-goc.sdkEnvVar), die für #include/@include mit spitzen Klammern durchsucht werden (Standard: CInclude). Bei Bedarf um weitere Verzeichnisse ergänzen."
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "CInclude"
+          ],
+          "description": "Subdirectories of the SDK root directory (see geos-goc.sdkEnvVar) that are searched for #include/@include and indexed (default: CInclude)."
+        },
+        "geos-goc.localRootEnvVar": {
+          "type": "string",
+          "default": "LOCAL_ROOT",
+          "description": "Name of the optional environment variable that points to the local project root. If it is not set, it is ignored. Parent directories of a source file are searched for includes up to this directory (or up to the SDK root)."
         },
         "geos-goc.includePaths": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": [],
-          "description": "Zusätzliche, absolute Verzeichnisse für die Include-Navigation (#include/@include mit spitzen Klammern). Werden vor den SDK-Unterverzeichnissen durchsucht."
+          "description": "Additional directories for include navigation and the symbol index (supports ${workspaceFolder}). They are searched before the SDK subdirectories."
+        },
+        "geos-goc.index.workspace": {
+          "type": "boolean",
+          "default": true,
+          "description": "Index the .goh/.h/.goc files of the open workspace for code completion and Go to Definition."
+        },
+        "geos-goc.index.excludeFolders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "node_modules",
+            ".git",
+            "out",
+            "SDK_C"
+          ],
+          "description": "Folder names that are skipped when indexing and when following includes (default includes SDK_C)."
         }
       }
     },
@@ -63,7 +92,11 @@
           ".goc",
           ".goh"
         ],
-        "configuration": "./language-configuration.json"
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/goc.svg",
+          "dark": "./icons/goc.svg"
+        }
       },
       {
         "id": "geos-gp",
@@ -74,7 +107,11 @@
         "extensions": [
           ".gp"
         ],
-        "configuration": "./language-configuration-gp.json"
+        "configuration": "./language-configuration-gp.json",
+        "icon": {
+          "light": "./icons/gp.svg",
+          "dark": "./icons/gp.svg"
+        }
       }
     ],
     "grammars": [
@@ -88,13 +125,20 @@
         "scopeName": "source.gp",
         "path": "./syntaxes/gp.tmLanguage.json"
       }
+    ],
+    "commands": [
+      {
+        "command": "geos-goc.rebuildIndex",
+        "title": "GEOS: Rebuild symbol index"
+      }
     ]
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "package": "vsce package"
+    "package": "vsce package",
+    "test": "npm run compile && node --test"
   },
   "devDependencies": {
     "@types/vscode": "^1.75.0",
